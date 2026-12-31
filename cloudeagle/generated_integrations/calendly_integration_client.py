@@ -2,70 +2,152 @@ import httpx
 import logging
 from typing import Any, Dict, Optional
 
-
 logger = logging.getLogger(__name__)
-
-class CalendlyAPIError(Exception):
-    """Custom exception for Calendly API errors."""
-
-    def __init__(self, status_code: int, title: str, message: str, details: Optional[Any] = None):
-        super().__init__(f"[{status_code}] {title}: {message}")
-        self.status_code = status_code
-        self.title = title
-        self.message = message
-        self.details = details
 
 
 class CalendlyIntegrationClient:
-    """Client for interacting with the Calendly API v2.0.0."""
+    """Client for the Calendly API version 2.0.0."""
 
-    BASE_URL = "https://api.calendly.com"
-
-    def __init__(self, access_token: str, timeout: float = 30.0):
-        """Initializes the Calendly API client with a Bearer token and timeout."""
-        self.access_token = access_token
+    def __init__(
+        self,
+        bearer_token: str,
+        base_url: str = "https://api.calendly.com",
+        timeout: float = 30.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.headers = {
-            "Authorization": f"Bearer {self.access_token}",
+            "Authorization": f"Bearer {bearer_token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
 
-    def _handle_response(self, response):
-        logger.info(
-            "Calendly API response received: HTTP %s",
-            response.status_code
-        )
+    def _request(
+        self,
+        method: str,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        json_data: Optional[Dict[str, Any]] = None,
+    ) -> Any:
+        """Send an API request and handle the response."""
 
-        if response.status_code in (200, 201):
-            return response.json()
+        url = f"{self.base_url}{path}"
 
-        logger.error(
-            "Calendly API request failed: HTTP %s",
-            response.status_code
-        )
+        logger.info("Sending API request: %s %s", method, path)
 
         try:
-            error_data = response.json()
-        except ValueError:
-            error_data = {"message": response.text}
+            with httpx.Client(
+                timeout=self.timeout,
+                headers=self.headers
+            ) as client:
 
-        title = error_data.get("title", "API Error")
-        message = error_data.get("message", "Request failed")
+                response = client.request(
+                    method,
+                    url,
+                    params=params,
+                    json=json_data
+                )
 
-        raise CalendlyAPIError(
-            response.status_code,
-            title,
-            message,
-            error_data
+                response.raise_for_status()
+
+        except httpx.HTTPStatusError as exc:
+            logger.error(
+                "API request failed with HTTP status %s",
+                exc.response.status_code
+            )
+            raise RuntimeError(
+                f"Calendly API error {exc.response.status_code}: "
+                f"{exc.response.text}"
+            ) from exc
+
+        except httpx.RequestError as exc:
+            logger.exception("Calendly API network request failed.")
+            raise RuntimeError(
+                "Calendly API network request failed."
+            ) from exc
+
+        logger.info(
+            "API request completed successfully with status %s",
+            response.status_code
         )
 
-    def create_event_type(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Creates an event type with one host."""
-        url = f"{self.BASE_URL}/event_types"
-        with httpx.Client(timeout=self.timeout) as client:
-            response = client.post(url, headers=self.headers, json=data)
-            return self._handle_response(response)
+        if response.status_code == 204:
+            return None
+
+        if response.content:
+            return response.json()
+
+        return None
+
+    def create_user_availability_schedule(self, data: Dict[str, Any]) -> Any:
+        """Create User Availability Schedule"""
+        return self._request("POST", "/user_availability_schedules", json_data=data)
+
+    def list_user_availability_schedules(self, user: str) -> Any:
+        """List User Availability Schedules"""
+        params = {"user": user}
+        return self._request("GET", "/user_availability_schedules", params=params)
+
+    def get_user_availability_schedule(self, uuid: str) -> Any:
+        """Get User Availability Schedule"""
+        return self._request("GET", f"/user_availability_schedules/{uuid}")
+
+    def update_user_availability_schedule(self, uuid: str, data: Dict[str, Any]) -> Any:
+        """Update User Availability Schedule"""
+        return self._request("PATCH", f"/user_availability_schedules/{uuid}", json_data=data)
+
+    def list_event_type_availability_schedules(self, event_type: str) -> Any:
+        """List Event Type Availability Schedules"""
+        params = {"event_type": event_type}
+        return self._request("GET", "/event_type_availability_schedules", params=params)
+
+    def update_event_type_availability_schedules(self, event_type: str, data: Dict[str, Any]) -> Any:
+        """Update Event Type Availability Schedules"""
+        params = {"event_type": event_type}
+        return self._request("PATCH", "/event_type_availability_schedules", params=params, json_data=data)
+
+    def list_event_type_meeting_limits(self, event_type: str) -> Any:
+        """List Event Type Meeting Limits"""
+        params = {"event_type": event_type}
+        return self._request("GET", "/event_type_meeting_limits", params=params)
+
+    def update_event_type_meeting_limits(self, event_type: str, data: Dict[str, Any]) -> Any:
+        """Update Event Type Meeting Limits"""
+        params = {"event_type": event_type}
+        return self._request("PATCH", "/event_type_meeting_limits", params=params, json_data=data)
+
+    def list_user_busy_times(self, user: str, start_time: str, end_time: str) -> Any:
+        """List User Busy Times"""
+        params = {
+            "user": user,
+            "start_time": start_time,
+            "end_time": end_time,
+        }
+        return self._request("GET", "/user_busy_times", params=params)
+
+    def list_user_holidays(self, user: str) -> Any:
+        """List User Holidays"""
+        params = {"user": user}
+        return self._request("GET", "/user_holidays", params=params)
+
+    def list_user_meeting_limits(self, user: str) -> Any:
+        """List User Meeting Limits"""
+        params = {"user": user}
+        return self._request("GET", "/user_meeting_limits", params=params)
+
+    def update_user_meeting_limits(self, user: str, data: Dict[str, Any]) -> Any:
+        """Update User Meeting Limits"""
+        params = {"user": user}
+        return self._request("PATCH", "/user_meeting_limits", params=params, json_data=data)
+
+    def update_user_holiday(self, key: str, user: str, data: Dict[str, Any]) -> Any:
+        """Update User Holiday"""
+        params = {"user": user}
+        return self._request("PATCH", f"/user_holidays/{key}", params=params, json_data=data)
+
+    def create_event_type(self, data: Dict[str, Any]) -> Any:
+        """Create Event Type"""
+        return self._request("POST", "/event_types", json_data=data)
 
     def list_event_types(
         self,
@@ -77,9 +159,8 @@ class CalendlyIntegrationClient:
         admin_managed: Optional[bool] = None,
         page_token: Optional[str] = None,
         count: Optional[int] = None,
-    ) -> Dict[str, Any]:
-        """Returns all Event Types associated with a specified User or Organization."""
-        url = f"{self.BASE_URL}/event_types"
+    ) -> Any:
+        """List User's Event Types"""
         params: Dict[str, Any] = {}
         if active is not None:
             params["active"] = active
@@ -97,91 +178,70 @@ class CalendlyIntegrationClient:
             params["page_token"] = page_token
         if count is not None:
             params["count"] = count
+        return self._request("GET", "/event_types", params=params)
 
-        with httpx.Client(timeout=self.timeout) as client:
-            response = client.get(url, headers=self.headers, params=params)
-            return self._handle_response(response)
+    def create_one_off_event_type(self, data: Dict[str, Any]) -> Any:
+        """Create One-Off Event Type"""
+        return self._request("POST", "/one_off_event_types", json_data=data)
 
-    def list_organization_memberships(
+    def get_event_type(self, uuid: str) -> Any:
+        """Get Event Type"""
+        return self._request("GET", f"/event_types/{uuid}")
+
+    def update_event_type(self, uuid: str, data: Dict[str, Any]) -> Any:
+        """Update Event Type"""
+        return self._request("PATCH", f"/event_types/{uuid}", json_data=data)
+
+    def list_event_type_available_times(
         self,
-        page_token: Optional[str] = None,
+        event_type: str,
+        start_time: str,
+        end_time: str,
+        include_unavailable: Optional[bool] = None,
+    ) -> Any:
+        """List Event Type Available Times"""
+        params: Dict[str, Any] = {
+            "event_type": event_type,
+            "start_time": start_time,
+            "end_time": end_time,
+        }
+        if include_unavailable is not None:
+            params["include_unavailable"] = include_unavailable
+        return self._request("GET", "/event_type_available_times", params=params)
+
+    def list_event_type_memberships(
+        self,
+        event_type: str,
         count: Optional[int] = None,
-        email: Optional[str] = None,
-        organization: Optional[str] = None,
-        user: Optional[str] = None,
-        role: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Lists Organization Memberships for users belonging to an organization."""
-        url = f"{self.BASE_URL}/organization_memberships"
-        params: Dict[str, Any] = {}
-        if page_token is not None:
-            params["page_token"] = page_token
+        page_token: Optional[str] = None,
+    ) -> Any:
+        """List Event Type Hosts"""
+        params: Dict[str, Any] = {"event_type": event_type}
         if count is not None:
             params["count"] = count
-        if email is not None:
-            params["email"] = email
-        if organization is not None:
-            params["organization"] = organization
-        if user is not None:
-            params["user"] = user
-        if role is not None:
-            params["role"] = role
-
-        with httpx.Client(timeout=self.timeout) as client:
-            response = client.get(url, headers=self.headers, params=params)
-            return self._handle_response(response)
-
-    def list_scheduled_events(
-        self,
-        user: Optional[str] = None,
-        organization: Optional[str] = None,
-        invitee_email: Optional[str] = None,
-        status: Optional[str] = None,
-        sort: Optional[str] = None,
-        min_start_time: Optional[str] = None,
-        max_start_time: Optional[str] = None,
-        page_token: Optional[str] = None,
-        count: Optional[int] = None,
-        group: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Returns a list of scheduled Events."""
-        url = f"{self.BASE_URL}/scheduled_events"
-        params: Dict[str, Any] = {}
-        if user is not None:
-            params["user"] = user
-        if organization is not None:
-            params["organization"] = organization
-        if invitee_email is not None:
-            params["invitee_email"] = invitee_email
-        if status is not None:
-            params["status"] = status
-        if sort is not None:
-            params["sort"] = sort
-        if min_start_time is not None:
-            params["min_start_time"] = min_start_time
-        if max_start_time is not None:
-            params["max_start_time"] = max_start_time
         if page_token is not None:
             params["page_token"] = page_token
-        if count is not None:
-            params["count"] = count
-        if group is not None:
-            params["group"] = group
+        return self._request("GET", "/event_type_memberships", params=params)
 
-        with httpx.Client(timeout=self.timeout) as client:
-            response = client.get(url, headers=self.headers, params=params)
-            return self._handle_response(response)
+    def list_event_type_notification_settings(self, event_type: str) -> Any:
+        """List Event Type Notification Settings"""
+        params = {"event_type": event_type}
+        return self._request("GET", "/event_type_notification_settings", params=params)
 
-    def get_current_user(self) -> Dict[str, Any]:
-        """Returns basic information about your user account."""
-        url = f"{self.BASE_URL}/users/me"
-        with httpx.Client(timeout=self.timeout) as client:
-            response = client.get(url, headers=self.headers)
-            return self._handle_response(response)
+    def update_event_type_notification_settings(self, event_type: str, data: Dict[str, Any]) -> Any:
+        """Update Event Type Notification Settings"""
+        params = {"event_type": event_type}
+        return self._request("PATCH", "/event_type_notification_settings", params=params, json_data=data)
 
-    def get_user(self, uuid: str) -> Dict[str, Any]:
-        """Returns information about a specified User."""
-        url = f"{self.BASE_URL}/users/{uuid}"
-        with httpx.Client(timeout=self.timeout) as client:
-            response = client.get(url, headers=self.headers)
-            return self._handle_response(response)
+    def list_user_meeting_locations(self, user: str) -> Any:
+        """List User Meeting Locations"""
+        params = {"user": user}
+        return self._request("GET", "/locations", params=params)
+
+    def revoke_organization_invitation(self, org_uuid: str, uuid: str) -> Any:
+        """Revoke User's Organization Invitation"""
+        return self._request("DELETE", f"/organizations/{org_uuid}/invitations/{uuid}")
+
+    def get_organization_membership(self, uuid: str) -> Any:
+        """Get Organization Membership"""
+        return self._request("GET", f"/organization_memberships/{uuid}")
