@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+httpx
+PyYAML
+beautifulsoup4
+google-genai
+gradio
+cryptography
+pytest
+python-multipart
