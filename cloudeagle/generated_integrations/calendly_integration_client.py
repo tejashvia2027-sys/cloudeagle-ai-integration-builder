@@ -13,6 +13,7 @@ if not logger.handlers:
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
 
+logger.propagate = False
 
 class CalendlyIntegrationClient:
     """A reusable REST API client for Calendly API version 2.0.0 using httpx."""
