@@ -1,113 +1,93 @@
 
 def resolve_schema(schema, schemas, depth=0, visited=None):
-    """
-    Resolve local OpenAPI schema references recursively.
-    Protects against circular references and excessive recursion.
-    """
+    """Resolve local OpenAPI schema references recursively."""
 
     if visited is None:
         visited = set()
 
-    if depth > 10:
-        return {"_note": "Maximum schema resolution depth reached"}
-
-    if not isinstance(schema, dict):
+    if depth > 10 or not isinstance(schema, dict):
         return schema
 
     if "$ref" in schema:
-        reference = schema["$ref"]
+        ref = schema["$ref"]
 
-        if not reference.startswith("#/components/schemas/"):
-            return {"_unresolved_reference": reference}
+        prefix = "#/components/schemas/"
 
-        name = reference.split("/")[-1]
+        if not ref.startswith(prefix):
+            return {"reference": ref}
 
-        if name in visited:
-            return {"_circular_reference": name}
+        schema_name = ref[len(prefix):]
 
-        if name not in schemas:
-            return {"_unresolved_reference": reference}
+        if schema_name in visited:
+            return {"reference": ref, "circular_reference": True}
 
-        new_visited = visited | {name}
+        referenced_schema = schemas.get(schema_name)
 
-        resolved = resolve_schema(
-            schemas[name],
+        if not isinstance(referenced_schema, dict):
+            return {"reference": ref, "unresolved": True}
+
+        return resolve_schema(
+            referenced_schema,
             schemas,
             depth + 1,
-            new_visited
+            visited | {schema_name}
         )
 
-        return resolved
-
-    result = {}
+    resolved = {}
 
     for key, value in schema.items():
-
         if isinstance(value, dict):
-            result[key] = resolve_schema(
-                value,
-                schemas,
-                depth + 1,
-                visited.copy()
+            resolved[key] = resolve_schema(
+                value, schemas, depth + 1, visited
             )
-
         elif isinstance(value, list):
-            result[key] = [
-                resolve_schema(
-                    item,
-                    schemas,
-                    depth + 1,
-                    visited.copy()
-                ) if isinstance(item, dict) else item
+            resolved[key] = [
+                resolve_schema(item, schemas, depth + 1, visited)
+                if isinstance(item, dict) else item
                 for item in value
             ]
-
         else:
-            result[key] = value
+            resolved[key] = value
 
-    return result
+    return resolved
 
 
 def build_api_context(openapi_data, selected_endpoints=None):
-    """
-    Extract selected API operations from an OpenAPI specification.
+    """Extract relevant API information from an OpenAPI document."""
 
-    selected_endpoints:
-        Optional list of endpoint paths.
-        If omitted, all documented paths are considered.
-    """
+    # Accept either the parser output or a raw OpenAPI specification.
+    if "documentation_text" in openapi_data:
+        openapi_data = openapi_data["documentation_text"]
 
     if not isinstance(openapi_data, dict):
-        raise ValueError("OpenAPI document must be a dictionary.")
-
-    paths = openapi_data.get("paths", {})
-
-    if not isinstance(paths, dict):
-        raise ValueError("OpenAPI paths must be a dictionary.")
+        raise ValueError("Invalid OpenAPI specification.")
 
     info = openapi_data.get("info", {})
-
+    paths = openapi_data.get("paths", {})
     components = openapi_data.get("components", {})
+
     schemas = components.get("schemas", {})
     security_schemes = components.get("securitySchemes", {})
 
-    supported_methods = {
-        "get", "post", "put", "patch", "delete",
-        "head", "options", "trace"
+    api_context = {
+        "api_title": info.get("title", "Unknown API"),
+        "api_version": info.get("version", "Unknown"),
+        "openapi_version": openapi_data.get("openapi", "Unknown"),
+        "base_urls": [
+            server.get("url")
+            for server in openapi_data.get("servers", [])
+            if server.get("url")
+        ],
+        "security_schemes": security_schemes,
+        "endpoints": []
     }
 
-    selected = (
-        set(selected_endpoints)
-        if selected_endpoints is not None
-        else set(paths.keys())
-    )
-
-    endpoints = []
+    common_methods = {
+        "get", "post", "put", "patch", "delete",
+        "options", "head", "trace"
+    }
 
     for path, path_item in paths.items():
-
-        if path not in selected:
-            continue
 
         if not isinstance(path_item, dict):
             continue
@@ -116,118 +96,45 @@ def build_api_context(openapi_data, selected_endpoints=None):
 
         for method, operation in path_item.items():
 
-            if method.lower() not in supported_methods:
+            if method.lower() not in common_methods:
                 continue
 
             if not isinstance(operation, dict):
                 continue
 
-            parameters = []
+            if selected_endpoints and path not in selected_endpoints:
+                continue
 
-            combined_parameters = (
+            parameters = (
                 common_parameters
                 + operation.get("parameters", [])
             )
 
-            for parameter in combined_parameters:
-
-                if not isinstance(parameter, dict):
-                    continue
-
-                resolved_parameter = {
-                    "name": parameter.get("name"),
-                    "in": parameter.get("in"),
-                    "required": parameter.get("required", False),
-                    "description": parameter.get("description"),
-                    "schema": resolve_schema(
-                        parameter.get("schema", {}),
-                        schemas
-                    )
-                }
-
-                parameters.append(resolved_parameter)
-
-            request_body = None
-
-            if isinstance(operation.get("requestBody"), dict):
-
-                body = operation["requestBody"]
-
-                request_body = {
-                    "required": body.get("required", False),
-                    "description": body.get("description"),
-                    "content": {}
-                }
-
-                for content_type, content in body.get(
-                    "content", {}
-                ).items():
-
-                    if isinstance(content, dict):
-                        request_body["content"][content_type] = {
-                            "schema": resolve_schema(
-                                content.get("schema", {}),
-                                schemas
-                            )
-                        }
-
-            responses = {}
-
-            for status_code, response in operation.get(
-                "responses", {}
-            ).items():
-
-                if not isinstance(response, dict):
-                    continue
-
-                response_data = {
-                    "description": response.get("description", ""),
-                    "content": {}
-                }
-
-                for content_type, content in response.get(
-                    "content", {}
-                ).items():
-
-                    if isinstance(content, dict):
-                        response_data["content"][content_type] = {
-                            "schema": resolve_schema(
-                                content.get("schema", {}),
-                                schemas
-                            )
-                        }
-
-                responses[status_code] = response_data
-
-            endpoints.append({
+            endpoint = {
                 "path": path,
                 "method": method.upper(),
                 "operation_id": operation.get("operationId"),
-                "summary": operation.get("summary"),
-                "description": operation.get("description"),
-                "parameters": parameters,
-                "request_body": request_body,
-                "responses": responses,
+                "summary": operation.get("summary", ""),
+                "description": operation.get("description", ""),
+                "parameters": [
+                    resolve_schema(parameter, schemas)
+                    for parameter in parameters
+                ],
+                "request_body": resolve_schema(
+                    operation.get("requestBody", {}),
+                    schemas
+                ),
+                "responses": resolve_schema(
+                    operation.get("responses", {}),
+                    schemas
+                ),
                 "security": operation.get(
                     "security",
                     openapi_data.get("security", [])
                 ),
                 "tags": operation.get("tags", [])
-            })
+            }
 
-    missing_paths = selected - set(paths.keys())
+            api_context["endpoints"].append(endpoint)
 
-    if missing_paths:
-        raise ValueError(
-            f"Selected paths not found in specification: "
-            f"{sorted(missing_paths)}"
-        )
-
-    return {
-        "api_title": info.get("title", "Unknown API"),
-        "api_version": info.get("version", "Unknown"),
-        "openapi_version": openapi_data.get("openapi"),
-        "base_urls": openapi_data.get("servers", []),
-        "security_schemes": security_schemes,
-        "endpoints": endpoints
-    }
+    return api_context
