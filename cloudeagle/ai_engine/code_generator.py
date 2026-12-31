@@ -1,14 +1,73 @@
 
 import ast
+import re
 from google import genai
 from google.genai import types
 from google.colab import userdata
-
 from ai_engine.gemini_client import MODEL_NAME
 
 
-def generate_integration_code(blueprint, api_context):
+def validate_generated_code(code):
+    if not code:
+        raise ValueError("Gemini returned empty code.")
 
+    tree = ast.parse(code)
+
+    client_class = next(
+        (node for node in tree.body
+         if isinstance(node, ast.ClassDef)
+         and node.name == "CalendlyIntegrationClient"),
+        None
+    )
+
+    if client_class is None:
+        raise ValueError("CalendlyIntegrationClient class missing.")
+
+    methods = {
+        node.name for node in client_class.body
+        if isinstance(node, ast.FunctionDef)
+    }
+
+    if "_request" not in methods:
+        raise ValueError("Request handler missing.")
+
+    base_url = None
+
+    # Check module-level and class-level BASE_URL declarations.
+    for scope in [tree] + [client_class]:
+        for node in scope.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "BASE_URL":
+                        base_url = ast.literal_eval(node.value)
+
+    if not isinstance(base_url, str):
+        raise ValueError("BASE_URL must be a string.")
+
+    if not base_url.startswith("https://"):
+        raise ValueError("BASE_URL must use HTTPS.")
+
+    if any(char in base_url for char in "[]()"):
+        raise ValueError("BASE_URL contains Markdown formatting.")
+
+    required = [
+        "import httpx",
+        "import logging",
+        "Authorization",
+        "httpx.HTTPStatusError",
+        "httpx.RequestError",
+        "timeout"
+    ]
+
+    missing = [item for item in required if item not in code]
+
+    if missing:
+        raise ValueError("Generated code missing: " + ", ".join(missing))
+
+    return True
+
+
+def generate_integration_code(blueprint, api_context):
     api_key = userdata.get("GEMINI_API_KEY")
 
     if not api_key:
@@ -17,64 +76,67 @@ def generate_integration_code(blueprint, api_context):
     client = genai.Client(api_key=api_key)
 
     prompt = f"""
-You are a Python API integration code generator.
+Generate a complete reusable Python REST API client.
 
-Generate a simple, reusable Python API client using the
-API documentation context and validated integration blueprint below.
-
-INTEGRATION BLUEPRINT:
+BLUEPRINT:
 {blueprint}
 
-API DOCUMENTATION CONTEXT:
+API DOCUMENTATION:
 {api_context}
 
-REQUIREMENTS:
+MANDATORY REQUIREMENTS:
 
-1. Generate Python code using the httpx library.
-2. Create one client class named CalendlyIntegrationClient.
-3. Use the documented API base URL.
-4. Support Bearer Token authentication through a constructor argument.
-5. Do not hardcode or invent credentials.
-6. Implement methods for the documented endpoints in the blueprint.
-7. Include documented query parameters where applicable.
-8. Implement basic HTTP error handling.
-9. Use a configurable request timeout.
-10. Do not invent undocumented endpoints, parameters or response fields.
-11. Do not include OAuth implementation.
-12. Do not include database, filesystem, subprocess or shell operations.
-13. Do not include code that executes itself.
-14. Include docstrings and reasonable type hints.
-15. Return only complete Python source code.
+1. Use httpx.
+2. Create CalendlyIntegrationClient.
+3. Define BASE_URL as a module-level Python string.
+4. Its exact value must be https://api.calendly.com
+5. Write the URL as plain text inside quotation marks.
+6. Never use Markdown hyperlink syntax.
+7. Never put square brackets or parentheses around the URL.
+8. Implement Bearer Token authentication through constructor.
+9. Never hardcode or log credentials.
+10. Implement documented blueprint endpoints and parameters.
+11. Support documented pagination parameters.
+12. Configure request timeout.
+13. Handle httpx.HTTPStatusError.
+14. Handle httpx.RequestError.
+15. Import and configure Python logging.
+16. Log outgoing requests and successful responses.
+17. Log HTTP and network failures.
+18. Do not expose tokens in logs or errors.
+19. Return None for HTTP 204.
+20. Include docstrings and type hints.
+21. Do not invent undocumented API details.
+22. Do not implement OAuth flows.
+23. Do not include database, filesystem, subprocess or shell operations.
+24. Do not execute generated code.
 
-Do not provide explanations, Markdown fences or text outside the code.
+Return only complete Python source code without Markdown fences.
 """
 
     response = client.models.generate_content(
         model=MODEL_NAME,
         contents=prompt,
-        config=types.GenerateContentConfig(
-            temperature=0.1
-        )
+        config=types.GenerateContentConfig(temperature=0.1)
     )
 
-    generated_code = response.text.strip()
+    generated_code = (response.text or "").strip()
 
-    # Remove Markdown code fences if Gemini includes them.
     if generated_code.startswith("```"):
         lines = generated_code.splitlines()
-
         if lines and lines[0].startswith("```"):
             lines = lines[1:]
-
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
-
         generated_code = "\n".join(lines).strip()
 
-    if not generated_code:
-        raise ValueError("Gemini returned empty integration code.")
+    # Normalize Markdown URLs.
+    generated_code = re.sub(
+        r'\[([^\]]+)\]\((https?://[^)]+)\)',
+        lambda match: match.group(2),
+        generated_code
+    )
 
-    # Basic syntax validation. This does not execute the code.
-    ast.parse(generated_code)
+    validate_generated_code(generated_code)
 
     return generated_code
