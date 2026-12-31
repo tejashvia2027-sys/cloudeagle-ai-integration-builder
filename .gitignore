@@ -234,3 +234,5 @@ __marimo__/
 
 # CloudEagle: temporary and generated files
 temp/
+cloudeagle/.gradio/
+*.py[cod]
