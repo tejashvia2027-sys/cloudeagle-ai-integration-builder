@@ -188,3 +188,57 @@ Dashboard → Create Integration → API Analysis → Generated Code → Validat
 This project was developed as a job application assignment to demonstrate AI-assisted API documentation analysis, code generation, basic validation, backend development and prototype design.
 
 It is a prototype, not an officially released CloudEagle product or a production integration service.
+
+
+---
+
+# Architecture and Application Demonstration
+
+## 1. System Architecture
+
+The CloudEagle AI Integration Builder follows a modular architecture consisting of a Gradio frontend, Python processing modules, Gemini AI integration, a FastAPI backend, and SQLite persistence.
+
+### Data Flow Diagram
+[View Data Flow Diagram](design/01_data_flow_diagram.md)
+
+### Overall Application Flowchart
+[View Overall Application Flowchart](design/02_overall_application_flowchart.md)
+
+### Future Sandbox Architecture
+[View Proposed Sandbox Architecture](design/03_future_sandbox_architecture.md)
+
+> Note: The sandbox is a proposed future-production safeguard. The current prototype uses mock execution and does not execute AI-generated code.
+
+## 2. Application Screenshots
+
+### Dashboard
+![CloudEagle Application Dashboard](screenshots/Dashboard.png)
+
+### API Documentation Analysis
+![API Analysis](screenshots/API_Analysis.png)
+
+### AI-Generated Python Integration Code
+![Generated Integration Code](screenshots/Generated_Code.png)
+
+### Mock Execution and Results
+![Mock Execution](screenshots/Mock_Execution.png)
+
+## 3. Execution and Security
+
+- API documentation is retrieved and parsed from an OpenAPI specification.
+- Gemini AI analyses the API context and generates an integration blueprint.
+- Python integration code is generated and subjected to structural and syntax validation.
+- Generated code is not executed by the current prototype.
+- Mock operations demonstrate the execution workflow using predefined responses.
+- Integration records, generated code, validation results and mock execution history are stored in SQLite.
+- API credentials are maintained separately using Colab Secrets and are not included in the repository.
+
+## 4. Prototype Limitations
+
+This is a functional proof of concept, not a production deployment.
+
+- Live Calendly API execution is not implemented.
+- Mock execution uses predefined responses.
+- Full OAuth lifecycle management is not implemented.
+- Automatic multi-page pagination traversal is not implemented.
+- Isolated sandbox execution is proposed for a future production version.
