@@ -16,9 +16,10 @@ from database.db import (
     initialize_database,
     save_integration,
     save_validation,
-    get_integrations
+    save_execution,
+    get_integrations,
+    get_execution_history
 )
-
 
 initialize_database()
 
@@ -29,7 +30,6 @@ def analyze_documentation(url):
 
     try:
         documentation = parse_openapi_spec(url.strip())
-
         raw_spec = documentation["documentation_text"]
         api_context = build_api_context(raw_spec)
 
@@ -37,12 +37,12 @@ def analyze_documentation(url):
         blueprint = analyze_api_context(api_context)
 
         summary = (
-            f"Analysis successful\n\n"
-            f"API: {api_context.get('title', 'Unknown')}\n"
-            f"Version: {api_context.get('version', 'Unknown')}\n"
-            f"Available endpoints: {len(api_context.get('endpoints', []))}\n"
+            "Analysis successful\n\n"
+            f"API: {api_context.get('api_title', 'Unknown')}\n"
+            f"Version: {api_context.get('api_version', 'Unknown')}\n"
+            f"Available HTTP operations: {len(api_context.get('endpoints', []))}\n"
             f"Authentication schemes: "
-            f"{len(api_context.get('security_schemes', []))}\n"
+            f"{len(api_context.get('security_schemes', {}))}\n"
         )
 
         return summary, blueprint, api_context
@@ -61,16 +61,15 @@ def generate_code(api_context, blueprint):
             api_context
         )
 
-        # Save generated integration in SQLite.
         integration_name = blueprint.get(
             "integration_name",
-            api_context.get("title", "Generated Integration")
+            api_context.get("api_title", "Generated Integration")
         )
 
         integration_id = save_integration(
             integration_name,
             api_context.get("url", ""),
-            api_context.get("version", ""),
+            api_context.get("api_version", ""),
             generated_code
         )
 
@@ -103,6 +102,112 @@ def generate_code(api_context, blueprint):
         return f"Generation failed: {str(error)}", "", None
 
 
+def execute_mock_operation(integration_id, operation):
+    if not integration_id:
+        return (
+            "Generate an integration first.",
+            {},
+            "No execution history available."
+        )
+
+    mock_responses = {
+        "get_current_user": {
+            "resource": {
+                "name": "Test User",
+                "email": "test.user@example.com",
+                "uri": "https://api.calendly.com/users/TEST_USER",
+                "timezone": "Asia/Kolkata"
+            }
+        },
+        "list_event_types": {
+            "collection": [
+                {
+                    "name": "15 Minute Meeting",
+                    "active": True,
+                    "duration": 15
+                },
+                {
+                    "name": "30 Minute Meeting",
+                    "active": True,
+                    "duration": 30
+                }
+            ],
+            "pagination": {
+                "count": 2,
+                "next_page_token": None
+            }
+        },
+        "list_scheduled_events": {
+            "collection": [
+                {
+                    "name": "Product Discussion",
+                    "status": "active",
+                    "event_type": "30 Minute Meeting"
+                },
+                {
+                    "name": "Business Consultation",
+                    "status": "active",
+                    "event_type": "15 Minute Meeting"
+                }
+            ],
+            "pagination": {
+                "count": 2,
+                "next_page_token": None
+            }
+        }
+    }
+
+    if operation not in mock_responses:
+        return (
+            "Unsupported mock operation.",
+            {},
+            "No execution history available."
+        )
+
+    try:
+        response = mock_responses[operation]
+
+        save_execution(
+            integration_id,
+            operation,
+            "Success (Mock)",
+            response
+        )
+
+        history = get_execution_history(integration_id)
+
+        result = (
+            "Mock execution successful\n\n"
+            f"Operation: {operation}\n"
+            f"Integration ID: {integration_id}\n"
+            "Execution mode: SIMULATED — no live API request made."
+        )
+
+        return (
+            result,
+            response,
+            json.dumps(history, indent=2, default=str)
+        )
+
+    except Exception as error:
+        error_response = {"error": str(error)}
+
+        save_execution(
+            integration_id,
+            operation,
+            "Failed (Mock)",
+            error_response
+        )
+
+        history = get_execution_history(integration_id)
+
+        return (
+            f"Mock execution failed: {str(error)}",
+            error_response,
+            json.dumps(history, indent=2, default=str)
+        )
+
+
 def show_saved_integrations():
     integrations = get_integrations()
 
@@ -120,10 +225,15 @@ with gr.Blocks(title="CloudEagle AI Integration Builder") as demo:
 
         ### Generate API integrations from documentation using AI.
 
-        Enter an OpenAPI documentation URL, analyse its API structure,
-        and generate a reusable Python integration client.
+        Analyse an OpenAPI specification, generate a Python integration
+        client, validate its structure and demonstrate API operations.
+
+        **Prototype notice:** API execution currently uses simulated
+        responses. No live Calendly requests are made.
         """
     )
+
+    gr.Markdown("## 1. Analyse API Documentation")
 
     api_url = gr.Textbox(
         label="API Documentation URL",
@@ -158,7 +268,7 @@ with gr.Blocks(title="CloudEagle AI Integration Builder") as demo:
     )
 
     gr.Markdown("---")
-    gr.Markdown("## Generate Integration Code")
+    gr.Markdown("## 2. Generate Integration Code")
 
     generate_button = gr.Button(
         "Generate Python Integration",
@@ -171,7 +281,7 @@ with gr.Blocks(title="CloudEagle AI Integration Builder") as demo:
         interactive=False
     )
 
-    generated_code = gr.Code(
+    generated_code_output = gr.Code(
         label="Generated Python Client",
         language="python",
         lines=25
@@ -187,13 +297,67 @@ with gr.Blocks(title="CloudEagle AI Integration Builder") as demo:
         ],
         outputs=[
             generation_status,
-            generated_code,
+            generated_code_output,
             integration_id_state
         ]
     )
 
     gr.Markdown("---")
-    gr.Markdown("## Saved Integrations")
+    gr.Markdown("## 3. Execute API Operation — Mock Mode")
+
+    gr.Markdown(
+        """
+        Select a supported operation to view a simulated API response.
+        Generated code is not executed in this prototype.
+        """
+    )
+
+    operation_selector = gr.Dropdown(
+        choices=[
+            "get_current_user",
+            "list_event_types",
+            "list_scheduled_events"
+        ],
+        value="get_current_user",
+        label="Select API Operation"
+    )
+
+    execute_button = gr.Button(
+        "Execute Mock API Request",
+        variant="primary"
+    )
+
+    execution_status = gr.Textbox(
+        label="Execution Status",
+        lines=4,
+        interactive=False
+    )
+
+    mock_response_output = gr.JSON(
+        label="Mock API Response"
+    )
+
+    execution_history_output = gr.Code(
+        label="Execution History",
+        language="json",
+        lines=10
+    )
+
+    execute_button.click(
+        fn=execute_mock_operation,
+        inputs=[
+            integration_id_state,
+            operation_selector
+        ],
+        outputs=[
+            execution_status,
+            mock_response_output,
+            execution_history_output
+        ]
+    )
+
+    gr.Markdown("---")
+    gr.Markdown("## 4. Saved Integrations")
 
     refresh_button = gr.Button("Refresh Integration History")
 
